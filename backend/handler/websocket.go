@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -125,6 +126,8 @@ func (h *Handler) dispatch(cs *connSession, cm *types.ClientMessage) {
 		h.handleConfig(cs, cm)
 	case types.MsgTypeText:
 		h.handleText(cs, cm)
+	case types.MsgTypeAudio:
+		h.handleAudio(cs, cm)
 	case types.MsgTypeEnd:
 		h.handleEnd(cs)
 	case types.MsgTypePing:
@@ -229,6 +232,22 @@ func (h *Handler) handleText(cs *connSession, cm *types.ClientMessage) {
 	slog.Info("文本输入处理已提交",
 		"session_id", cs.sess.ID,
 	)
+}
+
+// handleAudio 处理 base64 编码的 PCM 音频数据
+func (h *Handler) handleAudio(cs *connSession, cm *types.ClientMessage) {
+	if cm.Data == "" {
+		return
+	}
+	pcm, err := base64.StdEncoding.DecodeString(cm.Data)
+	if err != nil {
+		slog.Warn("音频 base64 解码失败", "session_id", cs.sess.ID, "error", err)
+		return
+	}
+	slog.Debug("收到音频数据", "session_id", cs.sess.ID, "base64_len", len(cm.Data), "pcm_bytes", len(pcm))
+	if err := cs.pipeline.HandleAudio(pcm); err != nil {
+		slog.Warn("处理音频失败", "session_id", cs.sess.ID, "error", err)
+	}
 }
 
 // handleEnd 处理语音输入结束

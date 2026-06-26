@@ -6,6 +6,7 @@ package types
 const (
 	MsgTypeConfig = "config"
 	MsgTypeText   = "text"
+	MsgTypeAudio  = "audio"
 	MsgTypeEnd    = "end"
 	MsgTypePing   = "ping"
 )
@@ -28,6 +29,7 @@ type ClientMessage struct {
 	Voice string  `json:"voice,omitempty"`
 	Mode  string  `json:"mode,omitempty"` // "voice" | "text"
 	Text  string  `json:"text,omitempty"`
+	Data  string  `json:"data,omitempty"` // base64 音频数据
 	Speed float64 `json:"speed,omitempty"`
 }
 

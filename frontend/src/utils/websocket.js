@@ -91,10 +91,16 @@ export class VoiceChatWebSocket {
     }
   }
 
-  // 发送二进制 PCM 音频
+  // 发送 PCM 音频（base64 编码为 JSON）
   sendAudio(int16Buffer) {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(int16Buffer)
+      const bytes = new Uint8Array(int16Buffer)
+      let binary = ''
+      for (let i = 0; i < bytes.byteLength; i++) {
+        binary += String.fromCharCode(bytes[i])
+      }
+      const base64 = btoa(binary)
+      this.sendJson({ type: 'audio', data: base64 })
     }
   }
 
@@ -128,7 +134,8 @@ export class VoiceChatWebSocket {
   _handleMessage(msg) {
     switch (msg.type) {
       case 'status':
-        if (this.onStatusChange) this.onStatusChange(msg.message)
+        // 服务器状态消息（如"已连接"），不覆盖连接状态
+        console.log('服务器状态:', msg.message)
         break
       case 'error':
         if (this.onError) this.onError(msg.message)

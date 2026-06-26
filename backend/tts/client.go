@@ -2,6 +2,7 @@ package tts
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"log/slog"
 	"sync"
@@ -47,6 +48,9 @@ func (c *Client) Connect(ctx context.Context) error {
 
 	dialer := websocket.Dialer{
 		HandshakeTimeout: time.Duration(c.cfg.ConnectTimeout) * time.Second,
+		TLSClientConfig: &tls.Config{
+			InsecureSkipVerify: true, // 允许自签名证书
+		},
 	}
 
 	conn, _, err := dialer.DialContext(c.ctx, c.cfg.URL, nil)
