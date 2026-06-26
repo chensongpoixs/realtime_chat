@@ -220,8 +220,15 @@ func (h *Handler) handleText(cs *connSession, cm *types.ClientMessage) {
 		cs.sendMu.Unlock()
 		return
 	}
-	slog.Info("收到文本输入", "session_id", cs.sess.ID, "text_len", len(cm.Text))
+	slog.Info("收到文本输入",
+		"session_id", cs.sess.ID,
+		"text_len", len(cm.Text),
+		"voice_mode", cs.sess.VoiceMode,
+	)
 	cs.pipeline.HandleText(cm.Text)
+	slog.Info("文本输入处理已提交",
+		"session_id", cs.sess.ID,
+	)
 }
 
 // handleEnd 处理语音输入结束

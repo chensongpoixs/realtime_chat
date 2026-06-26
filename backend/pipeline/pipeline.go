@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/gorilla/websocket"
 
@@ -108,15 +109,17 @@ func (p *Pipeline) HandleText(text string) {
 func (p *Pipeline) processInput(text string) {
 	// 防止并发处理
 	if !atomic.CompareAndSwapInt32(&p.busy, 0, 1) {
-		slog.Warn("Pipeline 正在处理前一个请求，忽略新输入", "session_id", p.session.ID)
+		slog.Warn("Pipeline 正忙，忽略新输入", "session_id", p.session.ID)
 		return
 	}
 	defer atomic.StoreInt32(&p.busy, 0)
 
+	startTime := time.Now()
 	slog.Info("Pipeline 处理输入",
 		"session_id", p.session.ID,
 		"text", text,
 		"voice_mode", p.session.VoiceMode,
+		"history_rounds", len(p.session.ChatHistory)/2,
 	)
 
 	// 1. 追加用户消息到对话历史
@@ -124,17 +127,44 @@ func (p *Pipeline) processInput(text string) {
 		Role:    "user",
 		Content: text,
 	})
+	slog.Info("Pipeline 步骤1: 历史追加完成",
+		"session_id", p.session.ID,
+		"total_messages", len(p.session.ChatHistory),
+	)
 
 	// 2. 裁剪对话历史
+	beforeTrim := len(p.session.ChatHistory)
 	p.trimHistory()
+	if len(p.session.ChatHistory) < beforeTrim {
+		slog.Info("Pipeline 步骤2: 历史裁剪完成",
+			"session_id", p.session.ID,
+			"before", beforeTrim,
+			"after", len(p.session.ChatHistory),
+		)
+	}
 
 	// 3. 调用 LLM 流式接口
+	llmStart := time.Now()
+	slog.Info("Pipeline 步骤3: 开始调用 LLM",
+		"session_id", p.session.ID,
+		"messages", len(p.session.ChatHistory),
+	)
 	ctx := context.Background()
 	deltaCh, errCh := p.llmClient.ChatStream(ctx, p.session.ChatHistory)
 
 	// 4. 收集完整回复 + 推送增量到前端
 	var fullResponse string
+	chunkCount := 0
+	firstDelta := true
 	for delta := range deltaCh {
+		if firstDelta {
+			firstDelta = false
+			slog.Info("Pipeline 步骤4: 收到 LLM 首个增量",
+				"session_id", p.session.ID,
+				"llm_latency_ms", time.Since(llmStart).Milliseconds(),
+			)
+		}
+		chunkCount++
 		fullResponse += delta
 		p.sendJSON(types.ServerMessage{
 			Type: types.MsgTypeLLMDelta,
@@ -142,11 +172,23 @@ func (p *Pipeline) processInput(text string) {
 		})
 	}
 
+	llmDuration := time.Since(llmStart)
+	slog.Info("Pipeline 步骤4: LLM 流式接收完成",
+		"session_id", p.session.ID,
+		"chunks", chunkCount,
+		"response_chars", len(fullResponse),
+		"llm_duration_ms", llmDuration.Milliseconds(),
+	)
+
 	// 检查错误
 	select {
 	case err := <-errCh:
 		if err != nil {
-			slog.Error("LLM 调用失败", "session_id", p.session.ID, "error", err)
+			slog.Error("LLM 调用失败",
+				"session_id", p.session.ID,
+				"error", err,
+				"partial_response", fullResponse[:min(len(fullResponse), 200)],
+			)
 			p.sendJSON(types.ServerMessage{
 				Type:    types.MsgTypeError,
 				Message: "大模型服务暂时不可用，请稍后重试",
@@ -157,6 +199,7 @@ func (p *Pipeline) processInput(text string) {
 	}
 
 	if fullResponse == "" {
+		slog.Warn("LLM 返回空响应", "session_id", p.session.ID)
 		p.sendJSON(types.ServerMessage{
 			Type:    types.MsgTypeError,
 			Message: "大模型返回为空，请重试",
@@ -169,17 +212,35 @@ func (p *Pipeline) processInput(text string) {
 		Role:    "assistant",
 		Content: fullResponse,
 	})
+	slog.Info("Pipeline 步骤5: 助手回复已追加到历史",
+		"session_id", p.session.ID,
+		"total_messages", len(p.session.ChatHistory),
+	)
 
 	// 6. 推送完整 LLM 回复到前端
 	p.sendJSON(types.ServerMessage{
 		Type: types.MsgTypeLLMText,
 		Text: fullResponse,
 	})
+	slog.Info("Pipeline 步骤6: 完整回复已推送到前端",
+		"session_id", p.session.ID,
+		"text_len", len(fullResponse),
+	)
 
 	// 7. 如果语音模式，调用 TTS
 	if p.session.VoiceMode {
+		slog.Info("Pipeline 步骤7: 提交 TTS 合成",
+			"session_id", p.session.ID,
+			"text_len", len(fullResponse),
+		)
 		p.synthesizeTTS(fullResponse)
 	}
+
+	slog.Info("Pipeline 处理完成",
+		"session_id", p.session.ID,
+		"total_duration_ms", time.Since(startTime).Milliseconds(),
+		"response_chars", len(fullResponse),
+	)
 }
 
 // synthesizeTTS 将文本提交到 TTS 串行队列
@@ -232,10 +293,16 @@ func (p *Pipeline) doTTS(text string, speed float64) {
 	if p.ttsClient == nil {
 		return
 	}
-	slog.Debug("TTS 合成", "session_id", p.session.ID, "text_len", len(text))
+	slog.Info("TTS 开始合成", "session_id", p.session.ID, "text_len", len(text), "speed", speed)
+	ttsStart := time.Now()
 	if err := p.ttsClient.Synthesize(text, speed); err != nil {
-		slog.Error("TTS 合成失败", "error", err)
+		slog.Error("TTS 合成失败", "session_id", p.session.ID, "error", err)
+		return
 	}
+	slog.Info("TTS 合成请求已发送",
+		"session_id", p.session.ID,
+		"duration_ms", time.Since(ttsStart).Milliseconds(),
+	)
 }
 
 // UpdateVoice 更新 TTS 声音

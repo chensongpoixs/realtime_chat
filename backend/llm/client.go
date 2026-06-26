@@ -76,20 +76,54 @@ func (c *Client) doChatStream(ctx context.Context, history []Message, deltaCh ch
 		httpReq.Header.Set("Authorization", "Bearer "+c.cfg.APIKey)
 	}
 
-	slog.Debug("LLM 请求", "url", url, "model", c.cfg.Model, "messages", len(req.Messages))
+	// 打印完整请求体（截断过长的 content）
+	reqBodyPreview := formatLLMRequest(req)
+	slog.Info("LLM 请求发起",
+		"url", url,
+		"model", c.cfg.Model,
+		"messages", len(req.Messages),
+		"timeout", c.cfg.Timeout,
+		"request_body", reqBodyPreview,
+	)
 
+	startTime := time.Now()
 	resp, err := c.httpClient.Do(httpReq)
+	connectDuration := time.Since(startTime)
 	if err != nil {
+		slog.Error("LLM HTTP 请求失败",
+			"url", url,
+			"duration_ms", connectDuration.Milliseconds(),
+			"error", err,
+		)
 		return fmt.Errorf("LLM 请求失败: %w", err)
 	}
 	defer resp.Body.Close()
 
+	slog.Info("LLM HTTP 响应",
+		"status", resp.StatusCode,
+		"duration_ms", connectDuration.Milliseconds(),
+		"content_type", resp.Header.Get("Content-Type"),
+		"transfer_encoding", resp.Header.Get("Transfer-Encoding"),
+	)
+
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
+		slog.Error("LLM 返回错误",
+			"status", resp.StatusCode,
+			"body", string(body[:min(len(body), 500)]),
+		)
 		return fmt.Errorf("LLM 返回错误 HTTP %d: %s", resp.StatusCode, string(body))
 	}
 
-	return c.parseSSEStream(ctx, resp.Body, deltaCh)
+	streamStart := time.Now()
+	err = c.parseSSEStream(ctx, resp.Body, deltaCh)
+	streamDuration := time.Since(streamStart)
+	slog.Info("LLM 流式响应结束",
+		"stream_duration_ms", streamDuration.Milliseconds(),
+		"total_duration_ms", time.Since(startTime).Milliseconds(),
+		"error", err,
+	)
+	return err
 }
 
 // parseSSEStream 解析 Server-Sent Events 流
@@ -97,6 +131,12 @@ func (c *Client) doChatStream(ctx context.Context, history []Message, deltaCh ch
 func (c *Client) parseSSEStream(ctx context.Context, reader io.Reader, deltaCh chan<- string) error {
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 0, 4096), 1024*1024) // 1MB max token
+
+	chunkCount := 0
+	totalChars := 0
+	firstToken := true
+	var firstTokenTime time.Time
+	rawLineCount := 0
 
 	for scanner.Scan() {
 		select {
@@ -106,6 +146,12 @@ func (c *Client) parseSSEStream(ctx context.Context, reader io.Reader, deltaCh c
 		}
 
 		line := scanner.Text()
+		rawLineCount++
+
+		// 打印前 10 行原始 SSE 数据，方便排查格式问题
+		if rawLineCount <= 10 {
+			slog.Info("LLM SSE 原始行", "line_no", rawLineCount, "data", line)
+		}
 
 		// SSE 数据行以 "data: " 开头
 		if !strings.HasPrefix(line, "data: ") {
@@ -116,18 +162,51 @@ func (c *Client) parseSSEStream(ctx context.Context, reader io.Reader, deltaCh c
 
 		// [DONE] 表示流结束
 		if data == "[DONE]" {
+			slog.Info("LLM SSE 流完成",
+				"chunks", chunkCount,
+				"total_chars", totalChars,
+			)
 			return nil
 		}
 
 		var chunk types.LLMStreamChunk
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-			slog.Warn("LLM SSE 解析失败", "error", err, "data", data[:min(len(data), 100)])
+			slog.Warn("LLM SSE 解析失败",
+				"error", err,
+				"data", data[:min(len(data), 300)],
+			)
 			continue
 		}
 
-		if len(chunk.Choices) > 0 && chunk.Choices[0].Delta.Content != "" {
-			deltaCh <- chunk.Choices[0].Delta.Content
+		if len(chunk.Choices) == 0 {
+				slog.Warn("LLM chunk 无 choices",
+					"raw_line_no", rawLineCount,
+					"data", data[:min(len(data), 200)],
+				)
+				continue
+			}
+
+			if chunk.Choices[0].Delta.Content != "" {
+			deltaText := chunk.Choices[0].Delta.Content
+			chunkCount++
+			totalChars += len(deltaText)
+
+			if firstToken {
+				firstToken = false
+				firstTokenTime = time.Now()
+				slog.Info("LLM 收到首 token", "chars", len(deltaText))
+			}
+
+			deltaCh <- deltaText
 		}
+	}
+
+	if !firstToken {
+		slog.Info("LLM SSE 流结束（连接关闭）",
+			"chunks", chunkCount,
+			"total_chars", totalChars,
+			"first_token_to_end_ms", time.Since(firstTokenTime).Milliseconds(),
+		)
 	}
 
 	return scanner.Err()
@@ -158,4 +237,23 @@ func min(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// formatLLMRequest 格式化 LLM 请求体用于日志输出
+// content 字段截断到 200 字符，避免日志爆炸
+func formatLLMRequest(req types.LLMChatRequest) string {
+	type msgPreview struct {
+		Role    string `json:"role"`
+		Content string `json:"content"`
+	}
+	previews := make([]msgPreview, len(req.Messages))
+	for i, m := range req.Messages {
+		content := m.Content
+		if len(content) > 200 {
+			content = content[:200] + "...(truncated)"
+		}
+		previews[i] = msgPreview{Role: m.Role, Content: content}
+	}
+	b, _ := json.Marshal(previews)
+	return string(b)
 }
