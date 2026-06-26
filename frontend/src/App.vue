@@ -10,12 +10,11 @@
     <main>
       <!-- 控制栏 -->
       <div class="control-bar">
-        <InputModeSelector v-model="inputMode" :disabled="wsStatus !== 'connected'" />
-        <VoiceModeToggle v-model="voiceMode" :disabled="wsStatus !== 'connected'" />
+        <InputModeSelector v-model="inputMode" />
+        <VoiceModeToggle v-model="voiceMode" />
         <VoiceSelector
           v-if="voiceMode"
           v-model="voice"
-          :disabled="wsStatus !== 'connected'"
           @change="onVoiceChange"
         />
       </div>
@@ -32,7 +31,7 @@
         />
         <TextInput
           v-else
-          :disabled="wsStatus !== 'connected' || isLLMThinking"
+          :disabled="isLLMThinking"
           @send="sendText"
         />
       </section>
@@ -189,6 +188,13 @@ function sendEnd() {
 }
 
 function sendText(text) {
+  if (!ws.connected) {
+    // 未连接时尝试自动重连
+    wsStatus.value = 'connecting'
+    ws.connect()
+    alert('正在连接服务器，请稍后再发送')
+    return
+  }
   // 添加用户消息
   messages.value.push({ role: 'user', content: text, type: 'user' })
   // 创建助手消息占位

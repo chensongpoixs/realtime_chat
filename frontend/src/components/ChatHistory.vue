@@ -50,6 +50,7 @@ const props = defineProps({
   isThinking: { type: Boolean, default: false },
   currentAsr: { type: String, default: '' },
   isRecording: { type: Boolean, default: false },
+  llmDelta: { type: String, default: '' },
 })
 
 const containerRef = ref(null)
