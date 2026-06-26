@@ -79,7 +79,7 @@ const isRecording = ref(false)
 const isLLMThinking = ref(false)
 const currentASRText = ref('')
 const llmDeltaText = ref('')
-const messages = ref([]) // { role, content, type } type: 'user'|'assistant'|'asr_temp'
+const messages = ref([]) // { role, content, type, reasoning, streaming, reasoningDone }
 
 // ─── WebSocket ───
 const ws = new VoiceChatWebSocket({
@@ -111,7 +111,17 @@ ws.onASRResult = (text, partial) => {
     isLLMThinking.value = true
     llmDeltaText.value = ''
     // 创建助手消息占位
-    messages.value.push({ role: 'assistant', content: '', type: 'assistant', streaming: true })
+    messages.value.push({ role: 'assistant', content: '', type: 'assistant', streaming: true, reasoning: '' })
+  }
+}
+
+ws.onLLMReasoningDelta = (text) => {
+  // 更新最后一条 assistant 消息的思考过程
+  const last = messages.value[messages.value.length - 1]
+  if (last && last.type === 'assistant') {
+    if (!last.reasoning) last.reasoning = ''
+    last.reasoning += text
+    last.reasoningDone = false
   }
 }
 
@@ -120,6 +130,10 @@ ws.onLLMDelta = (text) => {
   // 更新最后一条 assistant 消息
   const last = messages.value[messages.value.length - 1]
   if (last && last.type === 'assistant') {
+    // 第一条 content 到来时，标记思考完成
+    if (last.reasoning && !last.reasoningDone) {
+      last.reasoningDone = true
+    }
     last.content += text
   }
 }
@@ -131,6 +145,9 @@ ws.onLLMText = (text) => {
   if (last && last.type === 'assistant') {
     last.content = text
     last.streaming = false
+    if (last.reasoning) {
+      last.reasoningDone = true
+    }
   }
   llmDeltaText.value = ''
 }
@@ -200,7 +217,7 @@ function sendText(text) {
   // 创建助手消息占位
   isLLMThinking.value = true
   llmDeltaText.value = ''
-  messages.value.push({ role: 'assistant', content: '', type: 'assistant', streaming: true })
+  messages.value.push({ role: 'assistant', content: '', type: 'assistant', streaming: true, reasoning: '' })
   // 发送
   ws.sendText(text)
 }

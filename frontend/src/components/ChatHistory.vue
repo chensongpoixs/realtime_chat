@@ -22,7 +22,25 @@
     >
       <div class="bubble" :class="msg.role">
         <div class="role-label">{{ msg.role === 'user' ? '你' : '助手' }}</div>
-        <div class="content">{{ msg.content }}</div>
+
+        <!-- 思考过程（可折叠） -->
+        <div
+          v-if="msg.reasoning"
+          class="reasoning-section"
+          :class="{ collapsed: msg.reasoningDone && !reasoningExpanded[idx] }"
+        >
+          <div class="reasoning-header" @click="toggleReasoning(idx)">
+            <span class="reasoning-icon">{{ msg.reasoningDone ? '🧠' : '💭' }}</span>
+            <span class="reasoning-label">
+              {{ msg.reasoningDone ? '思考过程' : '正在思考...' }}
+            </span>
+            <span class="reasoning-toggle">{{ reasoningExpanded[idx] ? '▲' : '▼' }}</span>
+          </div>
+          <div class="reasoning-content">{{ msg.reasoning }}</div>
+        </div>
+
+        <!-- 正文内容 -->
+        <div class="content" v-if="msg.content">{{ msg.content }}</div>
         <span v-if="msg.streaming" class="streaming-cursor">|</span>
       </div>
     </div>
@@ -43,7 +61,7 @@
 </template>
 
 <script setup>
-import { ref, watch, nextTick } from 'vue'
+import { ref, watch, nextTick, reactive } from 'vue'
 
 const props = defineProps({
   messages: { type: Array, default: () => [] },
@@ -54,6 +72,15 @@ const props = defineProps({
 })
 
 const containerRef = ref(null)
+const reasoningExpanded = reactive({})
+
+function toggleReasoning(idx) {
+  if (reasoningExpanded[idx] === undefined) {
+    reasoningExpanded[idx] = true
+  } else {
+    reasoningExpanded[idx] = !reasoningExpanded[idx]
+  }
+}
 
 // 自动滚动到底部
 watch(
@@ -66,6 +93,18 @@ watch(
     })
   },
   { deep: true }
+)
+
+// 监听消息内容变化（流式更新）也触发滚动
+watch(
+  () => props.messages.map(m => m.content + (m.reasoning || '')).join(''),
+  () => {
+    nextTick(() => {
+      if (containerRef.value) {
+        containerRef.value.scrollTop = containerRef.value.scrollHeight
+      }
+    })
+  }
 )
 </script>
 
@@ -148,6 +187,65 @@ watch(
   margin-bottom: 4px;
   opacity: 0.6;
   font-weight: 500;
+}
+
+/* ─── 思考过程样式 ─── */
+.reasoning-section {
+  margin-bottom: 8px;
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fafafa;
+}
+
+.reasoning-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  cursor: pointer;
+  user-select: none;
+  font-size: 12px;
+  color: #888;
+  transition: background 0.15s;
+}
+
+.reasoning-header:hover {
+  background: #f0f0f0;
+}
+
+.reasoning-icon {
+  font-size: 14px;
+}
+
+.reasoning-label {
+  flex: 1;
+  font-weight: 500;
+}
+
+.reasoning-toggle {
+  font-size: 10px;
+  color: #bbb;
+}
+
+.reasoning-content {
+  padding: 8px 10px;
+  font-size: 12px;
+  color: #666;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  border-top: 1px solid #eee;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.reasoning-section.collapsed .reasoning-content {
+  display: none;
+}
+
+/* ─── 正文内容 ─── */
+.content {
+  white-space: pre-wrap;
 }
 
 .cursor, .streaming-cursor {

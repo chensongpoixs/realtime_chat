@@ -154,22 +154,36 @@ func (p *Pipeline) processInput(text string) {
 
 	// 4. 收集完整回复 + 推送增量到前端
 	var fullResponse string
+	var reasoningText string
 	chunkCount := 0
+	reasoningCount := 0
 	firstDelta := true
-	for delta := range deltaCh {
+	for dc := range deltaCh {
 		if firstDelta {
 			firstDelta = false
 			slog.Info("Pipeline 步骤4: 收到 LLM 首个增量",
 				"session_id", p.session.ID,
 				"llm_latency_ms", time.Since(llmStart).Milliseconds(),
+				"is_reasoning", dc.IsReasoning,
 			)
 		}
-		chunkCount++
-		fullResponse += delta
-		p.sendJSON(types.ServerMessage{
-			Type: types.MsgTypeLLMDelta,
-			Text: delta,
-		})
+
+		if dc.IsReasoning {
+			reasoningCount++
+			reasoningText += dc.Text
+			// 推送思考过程到前端（独立消息类型，前端可折叠显示）
+			p.sendJSON(types.ServerMessage{
+				Type: types.MsgTypeLLMReasoningDelta,
+				Text: dc.Text,
+			})
+		} else {
+			chunkCount++
+			fullResponse += dc.Text
+			p.sendJSON(types.ServerMessage{
+				Type: types.MsgTypeLLMDelta,
+				Text: dc.Text,
+			})
+		}
 	}
 
 	llmDuration := time.Since(llmStart)
@@ -177,6 +191,8 @@ func (p *Pipeline) processInput(text string) {
 		"session_id", p.session.ID,
 		"chunks", chunkCount,
 		"response_chars", len(fullResponse),
+		"reasoning_chunks", reasoningCount,
+		"reasoning_chars", len(reasoningText),
 		"llm_duration_ms", llmDuration.Milliseconds(),
 	)
 
@@ -199,7 +215,10 @@ func (p *Pipeline) processInput(text string) {
 	}
 
 	if fullResponse == "" {
-		slog.Warn("LLM 返回空响应", "session_id", p.session.ID)
+		slog.Warn("LLM 返回空响应",
+			"session_id", p.session.ID,
+			"reasoning_chars", len(reasoningText),
+		)
 		p.sendJSON(types.ServerMessage{
 			Type:    types.MsgTypeError,
 			Message: "大模型返回为空，请重试",
@@ -207,7 +226,7 @@ func (p *Pipeline) processInput(text string) {
 		return
 	}
 
-	// 5. 追加助手回复到对话历史
+	// 5. 追加助手回复到对话历史（只保存 content，不保存 reasoning）
 	p.session.ChatHistory = append(p.session.ChatHistory, llm.Message{
 		Role:    "assistant",
 		Content: fullResponse,

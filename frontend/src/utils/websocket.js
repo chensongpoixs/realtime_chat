@@ -12,13 +12,14 @@ export class VoiceChatWebSocket {
     this._connected = false
 
     // 回调函数
-    this.onStatusChange = null   // (status: string)
-    this.onError = null          // (message: string)
-    this.onASRResult = null      // (text: string, partial: boolean)
-    this.onLLMDelta = null       // (text: string)
-    this.onLLMText = null        // (text: string)
-    this.onTTSAudio = null       // (pcmData: ArrayBuffer)
-    this.onTTSEnd = null         // ()
+    this.onStatusChange = null        // (status: string)
+    this.onError = null               // (message: string)
+    this.onASRResult = null           // (text: string, partial: boolean)
+    this.onLLMReasoningDelta = null   // (text: string) 思考过程增量
+    this.onLLMDelta = null            // (text: string)
+    this.onLLMText = null             // (text: string)
+    this.onTTSAudio = null            // (pcmData: ArrayBuffer)
+    this.onTTSEnd = null              // ()
   }
 
   get connected() {
@@ -134,6 +135,9 @@ export class VoiceChatWebSocket {
         break
       case 'asr_result':
         if (this.onASRResult) this.onASRResult(msg.text, msg.partial)
+        break
+      case 'llm_reasoning_delta':
+        if (this.onLLMReasoningDelta) this.onLLMReasoningDelta(msg.text)
         break
       case 'llm_delta':
         if (this.onLLMDelta) this.onLLMDelta(msg.text)

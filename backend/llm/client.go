@@ -32,9 +32,15 @@ func NewClient(cfg config.LLMConfig) *Client {
 	}
 }
 
+// DeltaChunk LLM 流式增量片段，区分普通内容和思考过程
+type DeltaChunk struct {
+	Text        string // 文本内容
+	IsReasoning bool   // 是否为思考过程（reasoning_content）
+}
+
 // ChatStream 流式对话，返回增量文本 channel 和错误 channel
-func (c *Client) ChatStream(ctx context.Context, history []Message) (<-chan string, <-chan error) {
-	deltaCh := make(chan string, 10)
+func (c *Client) ChatStream(ctx context.Context, history []Message) (<-chan DeltaChunk, <-chan error) {
+	deltaCh := make(chan DeltaChunk, 10)
 	errCh := make(chan error, 1)
 
 	go func() {
@@ -52,7 +58,7 @@ func (c *Client) ChatStream(ctx context.Context, history []Message) (<-chan stri
 	return deltaCh, errCh
 }
 
-func (c *Client) doChatStream(ctx context.Context, history []Message, deltaCh chan<- string) error {
+func (c *Client) doChatStream(ctx context.Context, history []Message, deltaCh chan<- DeltaChunk) error {
 	req := types.LLMChatRequest{
 		Model:       c.cfg.Model,
 		Messages:    c.buildMessages(history),
@@ -128,12 +134,15 @@ func (c *Client) doChatStream(ctx context.Context, history []Message, deltaCh ch
 
 // parseSSEStream 解析 Server-Sent Events 流
 // 格式: data: {"choices":[{"delta":{"content":"..."}}]}
-func (c *Client) parseSSEStream(ctx context.Context, reader io.Reader, deltaCh chan<- string) error {
+// 思考型模型还会返回: data: {"choices":[{"delta":{"reasoning_content":"..."}}]}
+func (c *Client) parseSSEStream(ctx context.Context, reader io.Reader, deltaCh chan<- DeltaChunk) error {
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 0, 4096), 1024*1024) // 1MB max token
 
 	chunkCount := 0
 	totalChars := 0
+	reasoningCount := 0
+	reasoningChars := 0
 	firstToken := true
 	var firstTokenTime time.Time
 	rawLineCount := 0
@@ -165,6 +174,8 @@ func (c *Client) parseSSEStream(ctx context.Context, reader io.Reader, deltaCh c
 			slog.Info("LLM SSE 流完成",
 				"chunks", chunkCount,
 				"total_chars", totalChars,
+				"reasoning_chunks", reasoningCount,
+				"reasoning_chars", reasoningChars,
 			)
 			return nil
 		}
@@ -179,25 +190,42 @@ func (c *Client) parseSSEStream(ctx context.Context, reader io.Reader, deltaCh c
 		}
 
 		if len(chunk.Choices) == 0 {
-				slog.Warn("LLM chunk 无 choices",
-					"raw_line_no", rawLineCount,
-					"data", data[:min(len(data), 200)],
-				)
-				continue
-			}
+			slog.Warn("LLM chunk 无 choices",
+				"raw_line_no", rawLineCount,
+				"data", data[:min(len(data), 200)],
+			)
+			continue
+		}
 
-			if chunk.Choices[0].Delta.Content != "" {
-			deltaText := chunk.Choices[0].Delta.Content
-			chunkCount++
-			totalChars += len(deltaText)
+		delta := chunk.Choices[0].Delta
+
+		// 优先处理 reasoning_content（思考过程）
+		if delta.ReasoningContent != "" {
+			reasoningCount++
+			reasoningChars += len(delta.ReasoningContent)
 
 			if firstToken {
 				firstToken = false
 				firstTokenTime = time.Now()
-				slog.Info("LLM 收到首 token", "chars", len(deltaText))
+				slog.Info("LLM 收到首 token（思考）", "chars", len(delta.ReasoningContent))
 			}
 
-			deltaCh <- deltaText
+			deltaCh <- DeltaChunk{Text: delta.ReasoningContent, IsReasoning: true}
+			continue
+		}
+
+		// 普通 content
+		if delta.Content != "" {
+			chunkCount++
+			totalChars += len(delta.Content)
+
+			if firstToken {
+				firstToken = false
+				firstTokenTime = time.Now()
+				slog.Info("LLM 收到首 token", "chars", len(delta.Content))
+			}
+
+			deltaCh <- DeltaChunk{Text: delta.Content, IsReasoning: false}
 		}
 	}
 
@@ -205,6 +233,8 @@ func (c *Client) parseSSEStream(ctx context.Context, reader io.Reader, deltaCh c
 		slog.Info("LLM SSE 流结束（连接关闭）",
 			"chunks", chunkCount,
 			"total_chars", totalChars,
+			"reasoning_chunks", reasoningCount,
+			"reasoning_chars", reasoningChars,
 			"first_token_to_end_ms", time.Since(firstTokenTime).Milliseconds(),
 		)
 	}

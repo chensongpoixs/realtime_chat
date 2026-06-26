@@ -12,13 +12,14 @@ const (
 
 // 后端 → 前端
 const (
-	MsgTypeStatus    = "status"
-	MsgTypeError     = "error"
-	MsgTypeASRResult = "asr_result"
-	MsgTypeLLMText   = "llm_text"
-	MsgTypeLLMDelta  = "llm_delta"
-	MsgTypeTTSEnd    = "tts_end"
-	MsgTypePong      = "pong"
+	MsgTypeStatus            = "status"
+	MsgTypeError             = "error"
+	MsgTypeASRResult         = "asr_result"
+	MsgTypeLLMText           = "llm_text"
+	MsgTypeLLMDelta          = "llm_delta"
+	MsgTypeLLMReasoningDelta = "llm_reasoning_delta"
+	MsgTypeTTSEnd            = "tts_end"
+	MsgTypePong              = "pong"
 )
 
 // ClientMessage 前端发来的 JSON 消息
@@ -70,7 +71,8 @@ type LLMChatResponse struct {
 type LLMStreamChunk struct {
 	Choices []struct {
 		Delta struct {
-			Content string `json:"content"`
+			Content          string `json:"content"`
+			ReasoningContent string `json:"reasoning_content"`
 		} `json:"delta"`
 		FinishReason *string `json:"finish_reason"`
 	} `json:"choices"`
