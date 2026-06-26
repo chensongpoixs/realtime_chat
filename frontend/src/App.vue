@@ -80,6 +80,8 @@ const isLLMThinking = ref(false)
 const currentASRText = ref('')
 const llmDeltaText = ref('')
 const messages = ref([]) // { role, content, type, reasoning, streaming, reasoningDone }
+const audioPlayerRef = ref(null)
+const chatHistoryRef = ref(null)
 
 // ─── WebSocket ───
 const ws = new VoiceChatWebSocket({

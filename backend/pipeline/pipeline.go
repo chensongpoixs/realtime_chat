@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"encoding/base64"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -268,7 +269,11 @@ func (p *Pipeline) synthesizeTTS(text string) {
 	if p.ttsClient == nil {
 		client := tts.NewClient(p.cfg.TTS)
 		client.OnAudio = func(pcm []byte) {
-			p.sendBinary(pcm)
+			encoded := base64.StdEncoding.EncodeToString(pcm)
+			p.sendJSON(types.ServerMessage{
+				Type: "audio_tts",
+				Data: encoded,
+			})
 		}
 		client.OnEnd = func() {
 			p.sendJSON(types.ServerMessage{Type: types.MsgTypeTTSEnd})

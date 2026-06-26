@@ -145,6 +145,15 @@ export class VoiceChatWebSocket {
       case 'llm_text':
         if (this.onLLMText) this.onLLMText(msg.text)
         break
+      case 'audio_tts':
+        // base64 PCM → ArrayBuffer
+        if (this.onTTSAudio && msg.data) {
+          const binary = atob(msg.data)
+          const buf = new Uint8Array(binary.length)
+          for (let i = 0; i < binary.length; i++) buf[i] = binary.charCodeAt(i)
+          this.onTTSAudio(buf.buffer)
+        }
+        break
       case 'tts_end':
         if (this.onTTSEnd) this.onTTSEnd()
         break

@@ -35,6 +35,7 @@ type ClientMessage struct {
 type ServerMessage struct {
 	Type    string `json:"type"`
 	Text    string `json:"text,omitempty"`
+	Data    string `json:"data,omitempty"`
 	Partial bool   `json:"partial,omitempty"`
 	Message string `json:"message,omitempty"`
 	Voice   string `json:"voice,omitempty"`
