@@ -1,0 +1,93 @@
+# ============================================================
+# realtime_chat 业务编排服务配置
+# ============================================================
+
+server:
+  host: "0.0.0.0"
+  port: 9766
+  read_timeout: 60
+  write_timeout: 60
+  ping_interval: 30
+  # 是否启用 HTTPS（需要配置 cert_file 和 key_file）
+  use_tls: false
+  # TLS 证书文件路径（use_tls 为 true 时必填）
+  #cert_file: "/path/to/cert.pem"
+  #key_file: "/path/to/key.pem"
+  cert_file: "../../conf/fullchain.pem"
+  key_file: "../../conf/privkey.pem"
+
+# ASR 服务配置（实时语音转文字）
+asr:
+  #url: "ws://127.0.0.1:9765/ws/transcribe"
+  url: "wss://127.0.0.1:9765/ws/transcribe"
+  connect_timeout: 10
+  sample_rate: 16000
+  # 是否使用 TLS（true 时自动将 ws:// 升级为 wss://）
+  use_tls: false
+  reconnect:
+    max_attempts: 3
+    initial_delay: 1
+    max_delay: 10
+    multiplier: 2.0
+
+# TTS 服务配置（实时文字转语音）
+tts:
+  #url: "ws://127.0.0.1:20017/ws"
+  url: "ws://192.168.114.140:20017/ws"
+  connect_timeout: 10
+  voices:
+    - value: "female"
+      label: "女声"
+    - value: "male"
+      label: "男声"
+  default_voice: "female"
+  default_speed: 1.0
+  sample_rate: 24000
+  # 是否使用 TLS（true 时自动将 ws:// 升级为 wss://）
+  use_tls: false
+  reconnect:
+    max_attempts: 3
+    initial_delay: 1
+    max_delay: 10
+    multiplier: 2.0
+
+# LLM 服务配置（大语言模型）
+llm:
+  # OpenAI-compatible API 地址
+  #base_url: "https://api.openai.com/v1"
+  base_url: "http://221.10.121.80:20002/v1"
+  # API 密钥（支持环境变量: ${LLM_API_KEY}）
+  api_key: "${LLM_API_KEY}"
+  # 模型名称
+  #model: "gpt-4o-mini"
+  model: "Qwen3.6-35B-A3B-UD-Q3_K_M"
+  # 系统提示词
+  system_prompt: "你是一个友好的语音助手，请用简洁自然的中文回复。每次回复控制在100字以内，适合语音播报。"
+  max_tokens: 512
+  temperature: 0.7
+  timeout: 30
+  # 是否使用 TLS（true 时自动将 http:// 升级为 https://）
+  use_tls: false
+  retry:
+    max_attempts: 2
+    delay: 2
+
+# 会话配置
+session:
+  idle_timeout: 1800
+  max_history: 10
+  cleanup_interval: 300
+
+# 前端静态文件配置（生产模式）
+# 开启后，后端直接托管前端构建产物，无需单独启动 npm run dev
+frontend:
+  # 是否启用前端静态文件托管
+  serve_static: true
+  # 前端构建产物目录（相对于本配置文件的路径，或绝对路径）
+  # 先执行: cd ../frontend && npm run build
+  static_dir: "../frontend/dist"
+
+# 日志配置
+logging:
+  level: "info"
+  format: "text"
