@@ -1,28 +1,30 @@
 <template>
-  <div class="chat-history" ref="containerRef">
-    <div v-if="messages.length === 0 && !isRecording && !isThinking" class="empty">
-      <p>👋 欢迎使用 RealTime Chat</p>
-      <p class="hint">可以选择文字输入或语音输入开始对话</p>
-    </div>
-
-    <!-- 实时 ASR 预览 -->
-    <div v-if="isRecording && currentAsr" class="message asr-temp">
-      <div class="bubble user">
-        {{ currentAsr }}
-        <span class="cursor">|</span>
-      </div>
+  <div
+    class="chat-history"
+    ref="containerRef"
+    @touchstart.passive="$emit('touchstart', $event)"
+    @touchend.passive="$emit('touchend', $event)"
+  >
+    <!-- 空态 -->
+    <div v-if="messages.length === 0 && !isRecording && !isThinking" class="empty-state">
+      <div class="empty-icon">👋</div>
+      <div class="empty-title">欢迎使用 RealTime Chat</div>
+      <div class="empty-hint">选择文字或语音 Tab 开始对话</div>
     </div>
 
     <!-- 消息列表 -->
     <div
       v-for="(msg, idx) in messages"
       :key="idx"
-      class="message"
+      class="message-row"
       :class="msg.role"
     >
-      <div class="bubble" :class="msg.role">
-        <div class="role-label">{{ msg.role === 'user' ? '你' : '助手' }}</div>
+      <!-- 助手头像 -->
+      <div v-if="msg.role === 'assistant'" class="avatar assistant-avatar">
+        <span class="avatar-text">AI</span>
+      </div>
 
+      <div class="bubble-wrapper" :class="msg.role">
         <!-- 思考过程（可折叠） -->
         <div
           v-if="msg.reasoning"
@@ -34,28 +36,65 @@
             <span class="reasoning-label">
               {{ msg.reasoningDone ? '思考过程' : '正在思考...' }}
             </span>
-            <span class="reasoning-toggle">{{ reasoningExpanded[idx] ? '▲' : '▼' }}</span>
+            <span class="reasoning-arrow">{{ reasoningExpanded[idx] ? '▾' : '▸' }}</span>
           </div>
           <div class="reasoning-content">{{ msg.reasoning }}</div>
         </div>
 
-        <!-- 正文内容 -->
-        <div class="content" v-if="msg.content">{{ msg.content }}</div>
-        <span v-if="msg.streaming" class="streaming-cursor">|</span>
+        <!-- 正文气泡 -->
+        <div class="bubble" :class="msg.role">
+          <div v-if="msg.content" class="content">{{ msg.content }}</div>
+          <span v-if="msg.streaming && !msg.content" class="streaming-cursor">|</span>
+        </div>
+
+        <!-- 音频播放按钮（助手消息有音频时显示） -->
+        <button
+          v-if="msg.role === 'assistant' && !msg.streaming && msg.audioChunks && msg.audioChunks.length > 0"
+          class="play-audio-btn"
+          @click="$emit('play-audio', msg.audioChunks)"
+          title="播放语音"
+        >
+          <span class="play-icon">{{ playingIdx === idx ? '🔊' : '🔈' }}</span>
+        </button>
+      </div>
+
+      <!-- 用户头像 -->
+      <div v-if="msg.role === 'user'" class="avatar user-avatar">
+        <span class="avatar-text">我</span>
       </div>
     </div>
 
-    <!-- LLM 思考中 -->
-    <div v-if="isThinking && !currentAsr" class="message assistant">
-      <div class="bubble assistant thinking">
-        <span class="dot"></span>
-        <span class="dot"></span>
-        <span class="dot"></span>
+    <!-- ASR 实时预览 -->
+    <div v-if="isRecording && currentAsr" class="message-row user">
+      <div class="bubble-wrapper user">
+        <div class="bubble user asr-temp">
+          {{ currentAsr }}
+          <span class="streaming-cursor asr-cursor">|</span>
+        </div>
+      </div>
+      <div class="avatar user-avatar">
+        <span class="avatar-text">我</span>
       </div>
     </div>
 
+    <!-- 助手思考中 -->
+    <div v-if="isThinking && messages.length === 0" class="message-row assistant">
+      <div class="avatar assistant-avatar">
+        <span class="avatar-text">AI</span>
+      </div>
+      <div class="bubble-wrapper assistant">
+        <div class="bubble assistant thinking-bubble">
+          <span class="dot"></span>
+          <span class="dot"></span>
+          <span class="dot"></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 录音状态提示 -->
     <div v-if="isRecording" class="recording-hint">
-      🎤 正在聆听...
+      <span class="recording-dot"></span>
+      正在聆听...
     </div>
   </div>
 </template>
@@ -68,18 +107,16 @@ const props = defineProps({
   isThinking: { type: Boolean, default: false },
   currentAsr: { type: String, default: '' },
   isRecording: { type: Boolean, default: false },
-  llmDelta: { type: String, default: '' },
 })
+
+defineEmits(['play-audio', 'touchstart', 'touchend'])
 
 const containerRef = ref(null)
 const reasoningExpanded = reactive({})
+const playingIdx = ref(-1)
 
 function toggleReasoning(idx) {
-  if (reasoningExpanded[idx] === undefined) {
-    reasoningExpanded[idx] = true
-  } else {
-    reasoningExpanded[idx] = !reasoningExpanded[idx]
-  }
+  reasoningExpanded[idx] = !reasoningExpanded[idx]
 }
 
 // 自动滚动到底部
@@ -95,7 +132,7 @@ watch(
   { deep: true }
 )
 
-// 监听消息内容变化（流式更新）也触发滚动
+// 监听消息内容变化（流式更新）
 watch(
   () => props.messages.map(m => m.content + (m.reasoning || '')).join(''),
   () => {
@@ -106,96 +143,171 @@ watch(
     })
   }
 )
+
+defineExpose({
+  scrollToBottom: () => {
+    if (containerRef.value) {
+      containerRef.value.scrollTop = containerRef.value.scrollHeight
+    }
+  },
+})
 </script>
 
 <style scoped>
 .chat-history {
   flex: 1;
   overflow-y: auto;
-  padding: 12px;
-  background: #fff;
-  border-radius: 10px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  padding: 16px 12px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  min-height: 200px;
+  gap: 16px;
+  -webkit-overflow-scrolling: touch;
 }
 
-.empty {
+/* ─── 空态 ─── */
+.empty-state {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   flex: 1;
+  gap: 12px;
+  padding: 40px 20px;
+}
+
+.empty-icon {
+  font-size: 56px;
+  line-height: 1;
+}
+
+.empty-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: #333;
+}
+
+.empty-hint {
+  font-size: 14px;
   color: #999;
-  font-size: 15px;
-  gap: 8px;
 }
 
-.empty .hint {
-  font-size: 13px;
-  color: #ccc;
-}
-
-.message {
+/* ─── 消息行 ─── */
+.message-row {
   display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: 100%;
 }
 
-.message.user {
+.message-row.user {
   justify-content: flex-end;
 }
 
-.message.assistant {
+.message-row.assistant {
   justify-content: flex-start;
 }
 
-.message.asr-temp {
-  justify-content: flex-end;
-  opacity: 0.7;
+/* ─── 头像 ─── */
+.avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  align-self: flex-end;
 }
 
-.bubble {
-  max-width: 80%;
-  padding: 10px 14px;
-  border-radius: 14px;
-  font-size: 14px;
-  line-height: 1.5;
-  word-break: break-word;
-}
-
-.bubble.user {
-  background: #4a6cf7;
+.assistant-avatar {
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
   color: #fff;
-  border-bottom-right-radius: 4px;
+}
+
+.user-avatar {
+  background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+  color: #fff;
+}
+
+.avatar-text {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* ─── 气泡包装 ─── */
+.bubble-wrapper {
+  max-width: 75%;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ─── 气泡 ─── */
+.bubble {
+  padding: 10px 14px;
+  font-size: 14px;
+  line-height: 1.55;
+  word-break: break-word;
+  position: relative;
 }
 
 .bubble.assistant {
-  background: #f0f2f5;
+  background: #fff;
+  border-radius: 4px 16px 16px 16px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
   color: #333;
-  border-bottom-left-radius: 4px;
 }
 
-.bubble.asr-temp {
-  background: #e8eaf6;
-  color: #666;
-  font-style: italic;
+.bubble.user {
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: #fff;
+  border-radius: 16px 4px 16px 16px;
 }
 
-.role-label {
-  font-size: 11px;
-  margin-bottom: 4px;
-  opacity: 0.6;
-  font-weight: 500;
+.bubble.user.asr-temp {
+  opacity: 0.75;
+  background: linear-gradient(135deg, #a0a0a0 0%, #888 100%);
 }
 
-/* ─── 思考过程样式 ─── */
+/* ─── 音频播放按钮 ─── */
+.play-audio-btn {
+  align-self: flex-start;
+  margin-top: 4px;
+  width: 30px;
+  height: 30px;
+  border: none;
+  background: #f0f0f0;
+  border-radius: 50%;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.play-audio-btn:hover {
+  background: #e0e0ff;
+  transform: scale(1.1);
+}
+
+.play-icon {
+  line-height: 1;
+}
+
+/* ─── 内容 ─── */
+.content {
+  white-space: pre-wrap;
+}
+
+/* ─── 思考过程 ─── */
 .reasoning-section {
-  margin-bottom: 8px;
-  border: 1px solid #e0e0e0;
-  border-radius: 8px;
-  overflow: hidden;
+  margin-bottom: 6px;
   background: #fafafa;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid #eee;
 }
 
 .reasoning-header {
@@ -206,51 +318,36 @@ watch(
   cursor: pointer;
   user-select: none;
   font-size: 12px;
-  color: #888;
+  color: #999;
   transition: background 0.15s;
 }
 
-.reasoning-header:hover {
-  background: #f0f0f0;
-}
+.reasoning-header:hover { background: #f3f3f3; }
 
-.reasoning-icon {
-  font-size: 14px;
-}
-
-.reasoning-label {
-  flex: 1;
-  font-weight: 500;
-}
-
-.reasoning-toggle {
-  font-size: 10px;
-  color: #bbb;
-}
+.reasoning-icon { font-size: 13px; line-height: 1; }
+.reasoning-label { flex: 1; font-weight: 500; }
+.reasoning-arrow { font-size: 10px; color: #ccc; }
 
 .reasoning-content {
-  padding: 8px 10px;
+  padding: 0 10px 8px;
   font-size: 12px;
-  color: #666;
+  color: #888;
   line-height: 1.6;
   white-space: pre-wrap;
-  border-top: 1px solid #eee;
-  max-height: 300px;
+  max-height: 260px;
   overflow-y: auto;
 }
 
-.reasoning-section.collapsed .reasoning-content {
-  display: none;
-}
+.reasoning-section.collapsed .reasoning-content { display: none; }
 
-/* ─── 正文内容 ─── */
-.content {
-  white-space: pre-wrap;
-}
-
-.cursor, .streaming-cursor {
+/* ─── 流式光标 ─── */
+.streaming-cursor {
   animation: blink 1s infinite;
   color: #4a6cf7;
+}
+
+.asr-cursor {
+  color: #fff;
 }
 
 @keyframes blink {
@@ -258,16 +355,17 @@ watch(
   51%, 100% { opacity: 0; }
 }
 
-.thinking {
+/* ─── 思考中动画 ─── */
+.thinking-bubble {
   display: flex;
-  gap: 6px;
+  gap: 5px;
   align-items: center;
-  padding: 14px 18px;
+  padding: 14px 16px;
 }
 
 .dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: #ccc;
   animation: bounce 1.4s infinite;
@@ -281,22 +379,37 @@ watch(
   40% { transform: scale(1); }
 }
 
+/* ─── 录音状态 ─── */
 .recording-hint {
-  text-align: center;
-  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 13px;
   color: #ff4d4f;
-  padding: 4px;
+  padding: 4px 0;
 }
 
-/* 手机端 */
+.recording-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ff4d4f;
+  animation: recordingPulse 1s infinite;
+}
+
+@keyframes recordingPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(1.5); }
+}
+
+/* ─── 手机端 ─── */
 @media (max-width: 768px) {
-  .chat-history {
-    min-height: 150px;
-    padding: 8px;
-  }
-  .bubble {
-    max-width: 90%;
-    font-size: 13px;
-  }
+  .chat-history { padding: 12px 10px; gap: 12px; }
+  .bubble-wrapper { max-width: 82%; }
+  .bubble { font-size: 13px; padding: 8px 12px; }
+  .avatar { width: 30px; height: 30px; }
+  .empty-icon { font-size: 44px; }
+  .empty-title { font-size: 16px; }
 }
 </style>

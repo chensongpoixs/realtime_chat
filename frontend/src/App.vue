@@ -1,76 +1,74 @@
 <template>
-  <div class="app">
-    <header>
-      <h1>RealTime Chat</h1>
-      <span class="subtitle">实时语音对话</span>
+  <div class="app-container">
+    <!-- 顶栏 -->
+    <header class="app-header">
+      <div class="header-left">
+        <button class="menu-btn" @click="showDrawer = true">
+          <span class="menu-icon">☰</span>
+        </button>
+        <h1 class="header-title">RealTime Chat</h1>
+      </div>
+      <div class="header-right">
+        <span class="status-dot" :class="wsStatus" :title="statusLabel"></span>
+      </div>
     </header>
 
-    <StatusBar :status="wsStatus" @reconnect="reconnect" />
+    <!-- 聊天区 -->
+    <ChatHistory
+      ref="chatHistoryRef"
+      class="app-chat"
+      :messages="messages"
+      :is-thinking="isLLMThinking"
+      :current-asr="currentASRText"
+      :is-recording="isRecording"
+      @touchstart="onTouchStart"
+      @touchend="onTouchEnd"
+      @play-audio="onPlayAudio"
+    />
 
-    <main>
-      <!-- 控制栏 -->
-      <div class="control-bar">
-        <InputModeSelector v-model="inputMode" />
-        <VoiceModeToggle v-model="voiceMode" />
-        <VoiceSelector
-          v-if="voiceMode"
-          v-model="voice"
-          @change="onVoiceChange"
-        />
-      </div>
+    <!-- 底部输入栏 -->
+    <BottomBar
+      :current-tab="currentTab"
+      v-model:voice-mode="voiceMode"
+      v-model:voice="voice"
+      :voices="config.voices"
+      :disabled="isLLMThinking"
+      :ws-connected="wsStatus === 'connected'"
+      :is-recording="isRecording"
+      :current-asr-text="currentASRText"
+      @send-text="sendText"
+      @toggle-recording="toggleRecording"
+      @send-end="sendEnd"
+    />
 
-      <!-- 输入区 -->
-      <section class="input-area">
-        <MicRecorder
-          v-if="inputMode === 'voice'"
-          :ws-status="wsStatus"
-          :recording="isRecording"
-          :current-asr-text="currentASRText"
-          @toggle-recording="toggleRecording"
-          @send-end="sendEnd"
-        />
-        <TextInput
-          v-else
-          :disabled="isLLMThinking"
-          @send="sendText"
-        />
-      </section>
+    <!-- 左侧设置抽屉 -->
+    <SettingsDrawer
+      :visible="showDrawer"
+      :current-tab="currentTab"
+      @close="showDrawer = false"
+      @switch-tab="switchTab"
+    />
 
-      <!-- 对话历史 -->
-      <ChatHistory
-        ref="chatHistoryRef"
-        :messages="messages"
-        :llm-delta="llmDeltaText"
-        :is-thinking="isLLMThinking"
-        :current-asr="currentASRText"
-        :is-recording="isRecording"
-      />
-
-      <!-- 隐藏的音频播放器（自动播放 TTS） -->
-      <AudioPlayer ref="audioPlayerRef" />
-    </main>
+    <!-- 隐藏的音频播放器 -->
+    <AudioPlayer ref="audioPlayerRef" />
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, watch, computed, onMounted, onUnmounted } from 'vue'
+import { ref, watch, onMounted, onUnmounted, computed } from 'vue'
 import config from './config.js'
 import { VoiceChatWebSocket } from './utils/websocket.js'
 import { AudioCapture } from './utils/audio-capture.js'
-import { AudioPlayback } from './utils/audio-playback.js'
 
-import StatusBar from './components/StatusBar.vue'
-import InputModeSelector from './components/InputModeSelector.vue'
-import VoiceModeToggle from './components/VoiceModeToggle.vue'
-import VoiceSelector from './components/VoiceSelector.vue'
-import MicRecorder from './components/MicRecorder.vue'
-import TextInput from './components/TextInput.vue'
 import ChatHistory from './components/ChatHistory.vue'
+import BottomBar from './components/BottomBar.vue'
+import SettingsDrawer from './components/SettingsDrawer.vue'
 import AudioPlayer from './components/AudioPlayer.vue'
 
 // ─── 状态 ───
-const wsStatus = ref('disconnected') // 'connecting'|'connected'|'disconnected'|'error'
-const inputMode = ref(config.defaultInputMode)
+const wsStatus = ref('disconnected')
+const showDrawer = ref(false)
+const currentTab = ref('text')
 const voiceMode = ref(config.defaultVoiceMode)
 const voice = ref(config.defaultVoice)
 const speed = ref(config.defaultSpeed)
@@ -78,10 +76,46 @@ const speed = ref(config.defaultSpeed)
 const isRecording = ref(false)
 const isLLMThinking = ref(false)
 const currentASRText = ref('')
-const llmDeltaText = ref('')
-const messages = ref([]) // { role, content, type, reasoning, streaming, reasoningDone }
+const messages = ref([])
 const audioPlayerRef = ref(null)
 const chatHistoryRef = ref(null)
+
+const currentAudioChunks = ref([])
+
+const statusLabel = computed(() => {
+  const map = {
+    connecting: '连接中...',
+    connected: '已连接',
+    disconnected: '未连接',
+    error: '连接错误',
+  }
+  return map[wsStatus.value] || wsStatus.value
+})
+
+// ─── 滑动切换 tab ───
+let touchStartX = 0
+let touchStartY = 0
+
+function onTouchStart(e) {
+  touchStartX = e.touches[0].clientX
+  touchStartY = e.touches[0].clientY
+}
+
+function onTouchEnd(e) {
+  const dx = e.changedTouches[0].clientX - touchStartX
+  const dy = e.changedTouches[0].clientY - touchStartY
+  if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) {
+    if (dx < 0 && currentTab.value === 'text') {
+      switchTab('voice')
+    } else if (dx > 0 && currentTab.value === 'voice') {
+      switchTab('text')
+    }
+  }
+}
+
+function switchTab(tab) {
+  currentTab.value = tab
+}
 
 // ─── WebSocket ───
 const ws = new VoiceChatWebSocket({
@@ -92,7 +126,6 @@ const ws = new VoiceChatWebSocket({
 ws.onStatusChange = (status) => {
   wsStatus.value = status
   if (status === 'connected') {
-    // 恢复之前的设置
     if (voiceMode.value) ws.setMode('voice')
     ws.setVoice(voice.value)
     ws.setSpeed(speed.value)
@@ -107,18 +140,18 @@ ws.onError = (msg) => {
 ws.onASRResult = (text, partial) => {
   currentASRText.value = text
   if (!partial && text) {
-    // ASR 最终结果 → 作为用户消息
     messages.value.push({ role: 'user', content: text, type: 'user' })
     currentASRText.value = ''
     isLLMThinking.value = true
-    llmDeltaText.value = ''
-    // 创建助手消息占位
-    messages.value.push({ role: 'assistant', content: '', type: 'assistant', streaming: true, reasoning: '' })
+    currentAudioChunks.value = []
+    messages.value.push({
+      role: 'assistant', content: '', type: 'assistant',
+      streaming: true, reasoning: '', reasoningDone: false,
+    })
   }
 }
 
 ws.onLLMReasoningDelta = (text) => {
-  // 更新最后一条 assistant 消息的思考过程
   const last = messages.value[messages.value.length - 1]
   if (last && last.type === 'assistant') {
     if (!last.reasoning) last.reasoning = ''
@@ -128,11 +161,8 @@ ws.onLLMReasoningDelta = (text) => {
 }
 
 ws.onLLMDelta = (text) => {
-  llmDeltaText.value += text
-  // 更新最后一条 assistant 消息
   const last = messages.value[messages.value.length - 1]
   if (last && last.type === 'assistant') {
-    // 第一条 content 到来时，标记思考完成
     if (last.reasoning && !last.reasoningDone) {
       last.reasoningDone = true
     }
@@ -142,31 +172,42 @@ ws.onLLMDelta = (text) => {
 
 ws.onLLMText = (text) => {
   isLLMThinking.value = false
-  // 固定化最后一条 assistant 消息
   const last = messages.value[messages.value.length - 1]
   if (last && last.type === 'assistant') {
     last.content = text
     last.streaming = false
-    if (last.reasoning) {
-      last.reasoningDone = true
+    if (last.reasoning) last.reasoningDone = true
+    if (currentAudioChunks.value.length > 0) {
+      last.audioChunks = [...currentAudioChunks.value]
+      currentAudioChunks.value = []
     }
   }
-  llmDeltaText.value = ''
 }
 
 ws.onTTSAudio = (pcmData) => {
+  currentAudioChunks.value.push(pcmData)
   if (audioPlayerRef.value) {
     audioPlayerRef.value.addChunk(pcmData)
   }
 }
 
-ws.onTTSEnd = () => {
-  // TTS 播放完毕
+ws.onTTSEnd = () => {}
+
+function onPlayAudio(audioChunks) {
+  if (!audioPlayerRef.value || !audioChunks || audioChunks.length === 0) return
+  audioPlayerRef.value.stop()
+  for (const chunk of audioChunks) {
+    audioPlayerRef.value.addChunk(chunk)
+  }
 }
 
-// ─── 监听语音模式变化，同步到后端 ───
+// ─── 语音模式同步 ───
 watch(voiceMode, (val) => {
   ws.setMode(val ? 'voice' : 'text')
+})
+
+watch(voice, (val) => {
+  ws.setVoice(val)
 })
 
 // ─── 音频采集 ───
@@ -213,28 +254,18 @@ function sendEnd() {
 
 function sendText(text) {
   if (!ws.connected) {
-    // 未连接时尝试自动重连
     wsStatus.value = 'connecting'
     ws.connect()
-    alert('正在连接服务器，请稍后再发送')
     return
   }
-  // 添加用户消息
   messages.value.push({ role: 'user', content: text, type: 'user' })
-  // 创建助手消息占位
   isLLMThinking.value = true
-  llmDeltaText.value = ''
-  messages.value.push({ role: 'assistant', content: '', type: 'assistant', streaming: true, reasoning: '' })
-  // 发送
+  currentAudioChunks.value = []
+  messages.value.push({
+    role: 'assistant', content: '', type: 'assistant',
+    streaming: true, reasoning: '', reasoningDone: false,
+  })
   ws.sendText(text)
-}
-
-function onVoiceChange(newVoice) {
-  ws.setVoice(newVoice)
-}
-
-function reconnect() {
-  ws.connect()
 }
 
 // ─── 生命周期 ───
@@ -249,7 +280,7 @@ onUnmounted(() => {
 </script>
 
 <style>
-/* ─── 全局样式 ─── */
+/* ─── Reset & Global ─── */
 *,
 *::before,
 *::after {
@@ -258,80 +289,124 @@ onUnmounted(() => {
   padding: 0;
 }
 
+html, body {
+  height: 100%;
+  overflow: hidden;
+}
+
 body {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
     'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
-  background: #f0f2f5;
+  background: #f0f0f0;
   color: #333;
-  min-height: 100vh;
-  min-height: 100dvh;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
-/* ─── App 布局 ─── */
-.app {
-  max-width: 720px;
+#app { height: 100%; }
+
+.app-container {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  max-width: 768px;
   margin: 0 auto;
-  padding: 16px;
+  background: #f5f5f5;
+  position: relative;
+  overflow: hidden;
+  box-shadow: 0 0 40px rgba(0, 0, 0, 0.06);
+}
+
+/* ─── 顶栏 ─── */
+.app-header {
   display: flex;
-  flex-direction: column;
-  min-height: 100vh;
-  min-height: 100dvh;
-}
-
-header {
-  text-align: center;
-  margin-bottom: 8px;
-}
-
-header h1 {
-  font-size: 22px;
-  color: #4a6cf7;
-  letter-spacing: 1px;
-}
-
-header .subtitle {
-  font-size: 12px;
-  color: #999;
-}
-
-main {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-height: 0;
-}
-
-/* ─── 控制栏 ─── */
-.control-bar {
-  display: flex;
-  gap: 8px;
   align-items: center;
-  flex-wrap: wrap;
-  padding: 8px;
+  justify-content: space-between;
+  height: 48px;
+  padding: 0 12px;
   background: #fff;
-  border-radius: 10px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  border-bottom: 1px solid #eee;
+  flex-shrink: 0;
+  z-index: 10;
 }
 
-.input-area {
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.menu-btn {
+  width: 34px;
+  height: 34px;
+  border: none;
+  background: transparent;
+  border-radius: 50%;
+  cursor: pointer;
+  font-size: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.2s;
+  color: #555;
+  line-height: 1;
+}
+
+.menu-btn:hover { background: #f0f0f0; }
+
+.menu-icon { line-height: 1; }
+
+.header-title {
+  font-size: 17px;
+  font-weight: 600;
+  color: #333;
+  letter-spacing: 0.5px;
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
   flex-shrink: 0;
+}
+
+.status-dot.connected     { background: #52c41a; }
+.status-dot.connecting    { background: #faad14; animation: dotPulse 1s infinite; }
+.status-dot.disconnected  { background: #d9d9d9; }
+.status-dot.error         { background: #ff4d4f; }
+
+@keyframes dotPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+
+/* ─── 聊天区 ─── */
+.app-chat {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
 }
 
 /* ─── 手机端 ─── */
 @media (max-width: 768px) {
-  .app {
-    padding: 8px;
+  .app-container {
+    max-width: 100%;
+    box-shadow: none;
   }
 
-  header h1 {
-    font-size: 18px;
+  .app-header {
+    height: 44px;
+    padding: 0 8px;
   }
 
-  .control-bar {
-    padding: 6px;
-    gap: 6px;
+  .header-title {
+    font-size: 16px;
   }
 }
 </style>
