@@ -21,8 +21,6 @@
       :is-thinking="isLLMThinking"
       :current-asr="currentASRText"
       :is-recording="isRecording"
-      @touchstart="onTouchStart"
-      @touchend="onTouchEnd"
       @play-audio="onPlayAudio"
     />
 
@@ -92,27 +90,6 @@ const statusLabel = computed(() => {
   return map[wsStatus.value] || wsStatus.value
 })
 
-// ─── 滑动切换 tab ───
-let touchStartX = 0
-let touchStartY = 0
-
-function onTouchStart(e) {
-  touchStartX = e.touches[0].clientX
-  touchStartY = e.touches[0].clientY
-}
-
-function onTouchEnd(e) {
-  const dx = e.changedTouches[0].clientX - touchStartX
-  const dy = e.changedTouches[0].clientY - touchStartY
-  if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) {
-    if (dx < 0 && currentTab.value === 'text') {
-      switchTab('voice')
-    } else if (dx > 0 && currentTab.value === 'voice') {
-      switchTab('text')
-    }
-  }
-}
-
 function switchTab(tab) {
   currentTab.value = tab
 }
@@ -155,6 +132,8 @@ ws.onLLMReasoningDelta = (text) => {
   const last = messages.value[messages.value.length - 1]
   if (last && last.type === 'assistant') {
     if (!last.reasoning) last.reasoning = ''
+    // 首次思考时记录开始时间
+    if (!last.reasoningStartTime) last.reasoningStartTime = Date.now()
     last.reasoning += text
     last.reasoningDone = false
   }
@@ -165,6 +144,7 @@ ws.onLLMDelta = (text) => {
   if (last && last.type === 'assistant') {
     if (last.reasoning && !last.reasoningDone) {
       last.reasoningDone = true
+      last.reasoningEndTime = Date.now()
     }
     last.content += text
   }
