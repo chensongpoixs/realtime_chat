@@ -162,6 +162,11 @@ ws.onTTSEnd = () => {
   // TTS 播放完毕
 }
 
+// ─── 监听语音模式变化，同步到后端 ───
+watch(voiceMode, (val) => {
+  ws.setMode(val ? 'voice' : 'text')
+})
+
 // ─── 音频采集 ───
 let audioCapture = null
 

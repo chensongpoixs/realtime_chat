@@ -10,7 +10,6 @@ import (
 	"github.com/gorilla/websocket"
 
 	"realtime_chat/config"
-	"realtime_chat/types"
 )
 
 // Client TTS WebSocket 客户端
@@ -67,22 +66,32 @@ func (c *Client) Connect(ctx context.Context) error {
 // SetVoice 切换声音
 func (c *Client) SetVoice(voice string) error {
 	c.voice = voice
-	return c.sendJSON(types.ClientMessage{
-		Type:  "config",
-		Voice: voice,
+	slog.Info("TTS 发送配置", "voice", voice)
+	return c.sendJSON(map[string]string{
+		"type":  "config",
+		"voice": voice,
 	})
 }
 
 // Synthesize 合成文本为语音，返回音频通过 OnAudio 回调
+// TTS 服务端协议: {"type":"text","data":"...","speed":1.0}
 func (c *Client) Synthesize(text string, speed float64) error {
 	if speed <= 0 {
 		speed = c.cfg.DefaultSpeed
 	}
-	return c.sendJSON(types.ClientMessage{
-		Type:  "text",
-		Text:  text,
-		Speed: speed,
+	slog.Info("TTS 发送合成请求", "text_len", len(text), "speed", speed, "text_preview", text[:min(len(text), 50)])
+	return c.sendJSON(map[string]interface{}{
+		"type":  "text",
+		"data":  text,
+		"speed": speed,
 	})
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 // Close 关闭连接
@@ -155,7 +164,10 @@ func (c *Client) readLoop() {
 		}
 
 		// JSON 控制消息
-		var ttsMsg types.TTSMessage
+		var ttsMsg struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		}
 		if err := json.Unmarshal(msg, &ttsMsg); err != nil {
 			slog.Warn("TTS 消息解析失败", "error", err)
 			continue
